@@ -2,7 +2,6 @@
 // 碰撞箱约 12×16，坐标是左上角，脚底贴齐格子。
 
 var 碰撞边距 = 0.02;
-var 踩踏速度 = -150;
 
 function createPlayer(x, y) {
   return {
@@ -20,13 +19,12 @@ function createPlayer(x, y) {
     varJump: false,
     jumpTime: 0,
     landTime: 0,
-    prevY: y,
     prevBottom: y + 16
   };
 }
 
 function 取音效() {
-  if (typeof window !== 'undefined' && window.PixelAudio) return window.PixelAudio;
+  // PixelAudio 用 const 声明，不会挂到 window 上，只查词法全局。
   if (typeof PixelAudio !== 'undefined' && PixelAudio) return PixelAudio;
   return null;
 }
@@ -94,22 +92,43 @@ function 重叠最少的横推(player, hits) {
   if (best) player.x = best.x;
 }
 
+// 按本步实际移动方向把身体从实心砖里挤出。dir>0 向右或向下，dir<0 向左或向上。
+function 按轴挤出(body, hits, axis, dir) {
+  if (!body || !hits || !hits.length || !dir) return;
+  var tile = CONFIG.tile;
+  var i;
+  if (axis === 'x') {
+    if (dir > 0) {
+      var minTx = hits[0].tx;
+      for (i = 1; i < hits.length; i++) if (hits[i].tx < minTx) minTx = hits[i].tx;
+      body.x = minTx * tile - body.w;
+    } else {
+      var maxTx = hits[0].tx;
+      for (i = 1; i < hits.length; i++) if (hits[i].tx > maxTx) maxTx = hits[i].tx;
+      body.x = (maxTx + 1) * tile;
+    }
+    return;
+  }
+  if (dir > 0) {
+    var minTy = hits[0].ty;
+    for (i = 1; i < hits.length; i++) if (hits[i].ty < minTy) minTy = hits[i].ty;
+    body.y = minTy * tile - body.h;
+  } else {
+    var maxTy = hits[0].ty;
+    for (i = 1; i < hits.length; i++) if (hits[i].ty > maxTy) maxTy = hits[i].ty;
+    body.y = (maxTy + 1) * tile;
+  }
+}
+
 function 移动横向(player, level, dt) {
   player.x += player.vx * dt;
   var hits = 收集实心(level, player.x, player.y, player.w, player.h);
   if (!hits.length) return;
-  var tile = CONFIG.tile;
   if (player.vx > 0) {
-    var minTx = hits[0].tx;
-    var i;
-    for (i = 1; i < hits.length; i++) if (hits[i].tx < minTx) minTx = hits[i].tx;
-    player.x = minTx * tile - player.w;
+    按轴挤出(player, hits, 'x', 1);
     player.vx = 0;
   } else if (player.vx < 0) {
-    var maxTx = hits[0].tx;
-    var j;
-    for (j = 1; j < hits.length; j++) if (hits[j].tx > maxTx) maxTx = hits[j].tx;
-    player.x = (maxTx + 1) * tile;
+    按轴挤出(player, hits, 'x', -1);
     player.vx = 0;
   } else {
     重叠最少的横推(player, hits);
@@ -121,19 +140,12 @@ function 移动纵向(player, level, dt) {
   player.y += player.vy * dt;
   var hits = 收集实心(level, player.x, player.y, player.w, player.h);
   if (!hits.length) return result;
-  var tile = CONFIG.tile;
   if (player.vy > 0) {
-    var minTy = hits[0].ty;
-    var i;
-    for (i = 1; i < hits.length; i++) if (hits[i].ty < minTy) minTy = hits[i].ty;
-    player.y = minTy * tile - player.h;
+    按轴挤出(player, hits, 'y', 1);
     player.vy = 0;
     result.ground = true;
   } else if (player.vy < 0) {
-    var maxTy = hits[0].ty;
-    var j;
-    for (j = 1; j < hits.length; j++) if (hits[j].ty > maxTy) maxTy = hits[j].ty;
-    player.y = (maxTy + 1) * tile;
+    按轴挤出(player, hits, 'y', -1);
     player.vy = 0;
     result.ceiling = true;
   }
@@ -183,7 +195,6 @@ function updatePlayer(player, input, level, dt) {
     else player.vx -= Math.sign(player.vx) * brake;
   }
 
-  player.prevY = player.y;
   player.prevBottom = player.y + player.h;
   移动横向(player, level, dt);
 
@@ -220,7 +231,7 @@ function updatePlayer(player, input, level, dt) {
     grounded = false;
   }
 
-  if (events.landed) player.landTime = 0.05;
+  if (events.landed) player.landTime = CONFIG.landAnimTime;
   if (grounded) {
     player.coyote = CONFIG.coyote;
     player.varJump = false;
@@ -244,10 +255,15 @@ function 矩形重叠(a, b) {
 function 接触敌人(player, enemy) {
   if (!enemy || enemy.alive === false) return null;
   if (!矩形重叠(player, enemy)) return null;
-  var fromAbove = player.vy > 0 && player.prevBottom <= enemy.y + 4;
+  // 仍要求正在下落；脚底容差放宽，斜向落到头顶也更容易踩中。
+  var slack = CONFIG.stompFootSlack > 0 ? CONFIG.stompFootSlack : 8;
+  var fromAbove = player.vy > 0 && (
+    player.prevBottom <= enemy.y + slack ||
+    player.y + player.h <= enemy.y + enemy.h * 0.5
+  );
   if (fromAbove) {
     enemy.alive = false;
-    player.vy = 踩踏速度;
+    player.vy = CONFIG.stompBounce;
     player.onGround = false;
     player.varJump = false;
     player.jumpTime = 0;

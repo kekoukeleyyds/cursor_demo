@@ -33,12 +33,12 @@
     }
 
     canvas {
-      width: min(960px, calc(100vw - 32px), calc((100vh - 120px) * 16 / 9));
-      height: auto;
-      aspect-ratio: 16 / 9;
+      /* 启动前用内部尺寸兜底；真正显示宽高由脚本改成 320×180 的整数倍。 */
+      width: 960px;
+      height: 540px;
       background: #0c1018;
-      image-rendering: pixelated;
       image-rendering: crisp-edges;
+      image-rendering: pixelated;
       outline: none;
       box-shadow: 0 0 0 4px #22283a;
     }

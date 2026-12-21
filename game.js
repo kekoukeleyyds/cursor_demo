@@ -13,12 +13,12 @@ var 音效已解锁 = false;
 var 音效解锁中 = false;
 var 累计时间 = 0;
 var 上次时间 = 0;
-var 最大补步 = 5;
+// 失焦回来后，仍按住的键可能只再发出 repeat，用这个标记把 repeat 当成当前真实按住。
+var 等待按键恢复 = false;
+var 页面字体 = '"PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif';
 
 function 取绘制() {
-  if (typeof window !== 'undefined' && window.PixelDraw && typeof window.PixelDraw.draw === 'function') {
-    return window.PixelDraw;
-  }
+  // PixelDraw 用 const 声明，不会挂到 window 上，只查词法全局。
   if (typeof PixelDraw !== 'undefined' && PixelDraw && typeof PixelDraw.draw === 'function') {
     return PixelDraw;
   }
@@ -54,18 +54,36 @@ function 同步输入() {
   输入.jumpHeld = !!(按住.Space || 按住.KeyK);
 }
 
+function 清空输入() {
+  按住 = {};
+  输入.left = false;
+  输入.right = false;
+  输入.jumpHeld = false;
+  输入.jumpBuffer = 0;
+}
+
+function 失焦处理() {
+  清空输入();
+  等待按键恢复 = false;
+}
+
+function 获焦处理() {
+  // 回来后不沿用失焦前的按键表；后续真实按键或仍按住产生的 repeat 会立刻写回。
+  等待按键恢复 = true;
+}
+
 function 更新镜头() {
   var viewW = CONFIG.viewW;
   var viewH = CONFIG.viewH;
   var lookDir = Math.abs(玩家.vx) > 20 ? (玩家.vx > 0 ? 1 : -1) : 玩家.facing;
-  var targetX = 玩家.x + 玩家.w / 2 + lookDir * 16 - viewW / 2;
+  var targetX = 玩家.x + 玩家.w / 2 + lookDir * CONFIG.camLookAhead - viewW / 2;
   var diffX = targetX - 镜头.x;
-  var deadX = Math.abs(玩家.vx) > 20 ? 2 : 28;
+  var deadX = Math.abs(玩家.vx) > 20 ? CONFIG.camDeadzoneMove : CONFIG.camDeadzoneIdle;
   if (diffX > deadX) 镜头.x += diffX - deadX;
   else if (diffX < -deadX) 镜头.x += diffX + deadX;
 
-  var topMargin = 36;
-  var bottomMargin = 48;
+  var topMargin = CONFIG.camMarginTop;
+  var bottomMargin = CONFIG.camMarginBottom;
   if (玩家.y < 镜头.y + topMargin) 镜头.y = 玩家.y - topMargin;
   if (玩家.y + 玩家.h > 镜头.y + viewH - bottomMargin) {
     镜头.y = 玩家.y + 玩家.h - (viewH - bottomMargin);
@@ -88,7 +106,7 @@ function 更新尘土(dt) {
       尘土.splice(i, 1);
       continue;
     }
-    puff.vy += 480 * dt;
+    puff.vy += CONFIG.dustGravity * dt;
     puff.x += puff.vx * dt;
     puff.y += puff.vy * dt;
   }
@@ -105,6 +123,24 @@ function 重开() {
   更新镜头();
 }
 
+function 生成踩踏尘土(particles, enemy) {
+  var count = 4;
+  var i;
+  var cx = enemy.x + enemy.w / 2;
+  var cy = enemy.y + 2;
+  for (i = 0; i < count; i++) {
+    var life = 0.18 + Math.random() * 0.12;
+    particles.push({
+      x: cx + (i - (count - 1) / 2) * 3,
+      y: cy,
+      vx: (i - (count - 1) / 2) * 18,
+      vy: -16 - Math.random() * 20,
+      life: life,
+      maxLife: life
+    });
+  }
+}
+
 function 固定更新(dt) {
   同步输入();
   if (状态 === 'play') {
@@ -114,8 +150,13 @@ function 固定更新(dt) {
 
     var stomped = false;
     for (i = 0; i < 关卡.enemies.length; i++) {
-      var hit = 接触敌人(玩家, 关卡.enemies[i]);
-      if (hit === 'stomp') stomped = true;
+      var enemy = 关卡.enemies[i];
+      var hit = 接触敌人(玩家, enemy);
+      if (hit === 'stomp') {
+        stomped = true;
+        调用音效('stomp');
+        生成踩踏尘土(尘土, enemy);
+      }
       if (hit === 'hurt') {
         状态 = 'dead';
         调用音效('hurt');
@@ -128,7 +169,8 @@ function 固定更新(dt) {
       状态 = 'win';
       调用音效('win');
     }
-    if (状态 === 'play' && 玩家.y > 关卡.height) {
+    // 脚底越过地图底边并留出余量后再失败，掉坑反馈更快。
+    if (状态 === 'play' && 玩家.y + 玩家.h > 关卡.height + CONFIG.pitFailMargin) {
       状态 = 'dead';
       调用音效('hurt');
     }
@@ -166,6 +208,25 @@ function 世界矩形(ctx, camera, scale, x, y, w, h, color) {
   ctx.fillRect((x - camera.x) * scale, (y - camera.y) * scale, w * scale, h * scale);
 }
 
+function 画胜负文字(ctx, status) {
+  if (status !== 'dead' && status !== 'win') return;
+  var width = ctx.canvas.width;
+  var height = ctx.canvas.height;
+  ctx.fillStyle = 'rgba(5, 10, 24, 0.55)';
+  ctx.fillRect(0, 0, width, height);
+  var titleSize = Math.max(20, Math.round(height / 10));
+  var hintSize = Math.max(14, Math.round(titleSize * 0.5));
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffe566';
+  ctx.font = titleSize + 'px ' + 页面字体;
+  ctx.fillText(status === 'dead' ? '落败' : '到达', width / 2, height / 2 - Math.round(hintSize * 0.8));
+  ctx.fillStyle = '#f4f4f4';
+  ctx.font = hintSize + 'px ' + 页面字体;
+  ctx.fillText('按 R 或 Enter 重开', width / 2, height / 2 + Math.round(titleSize * 0.55));
+}
+
+// 绘制失败时的简化后备：背景、色块和胜负字，并标明这是降级画面。
 function 调试绘制(ctx, frame) {
   var scale = frame.config.scale;
   var camera = frame.camera;
@@ -203,30 +264,16 @@ function 调试绘制(ctx, frame) {
   var player = frame.player;
   if (player) {
     世界矩形(ctx, camera, scale, player.x, player.y, player.w, player.h, '#ffe566');
-    var markW = 3;
-    var markX = player.facing === -1 ? player.x : player.x + player.w - markW;
-    世界矩形(ctx, camera, scale, markX, player.y + 4, markW, 3, '#14110e');
   }
 
-  var particles = frame.particles || [];
-  for (i = 0; i < particles.length; i++) {
-    var puff = particles[i];
-    if (!puff || puff.life <= 0) continue;
-    世界矩形(ctx, camera, scale, puff.x, puff.y, 2, 2, '#e4d2a4');
-  }
+  画胜负文字(ctx, frame.status);
 
-  if (frame.status === 'dead' || frame.status === 'win') {
-    ctx.fillStyle = 'rgba(5, 10, 24, 0.55)';
-    ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#ffe566';
-    ctx.font = '48px "PingFang SC", "Noto Sans SC", sans-serif';
-    ctx.fillText(frame.status === 'dead' ? '落败' : '到达', ctx.canvas.width / 2, ctx.canvas.height / 2 - 28);
-    ctx.fillStyle = '#f4f4f4';
-    ctx.font = '24px "PingFang SC", "Noto Sans SC", sans-serif';
-    ctx.fillText('按 R 或 Enter 重开', ctx.canvas.width / 2, ctx.canvas.height / 2 + 24);
-  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = '#ff6b6b';
+  ctx.font = '16px ' + 页面字体;
+  ctx.fillText('绘制失败', 8, 8);
 }
 
 function 渲染() {
@@ -242,6 +289,7 @@ function 渲染() {
       drawer.draw(画面, frame);
       drew = true;
     } catch (err) {
+      console.error('正式绘制失败', err);
       drew = false;
     }
   }
@@ -253,22 +301,26 @@ function 帧(now) {
   var frameDt = (now - 上次时间) / 1000;
   上次时间 = now;
   if (frameDt < 0) frameDt = 0;
-  if (frameDt > 0.25) frameDt = 0.25;
+  if (frameDt > CONFIG.maxFrameDt) frameDt = CONFIG.maxFrameDt;
   累计时间 += frameDt;
   var steps = 0;
-  while (累计时间 >= CONFIG.fixedDt && steps < 最大补步) {
+  var maxSteps = CONFIG.maxCatchUpSteps > 0 ? CONFIG.maxCatchUpSteps : 5;
+  while (累计时间 >= CONFIG.fixedDt && steps < maxSteps) {
     固定更新(CONFIG.fixedDt);
     累计时间 -= CONFIG.fixedDt;
     steps += 1;
   }
-  if (累计时间 >= CONFIG.fixedDt) 累计时间 = 0;
+  // 达到补步上限时丢掉超出的整步，保留不足一步的余数。
+  if (累计时间 >= CONFIG.fixedDt) {
+    累计时间 = 累计时间 % CONFIG.fixedDt;
+  }
   渲染();
   requestAnimationFrame(帧);
 }
 
 function 是操作键(code) {
-  return code === 'ArrowLeft' || code === 'ArrowRight' || code === 'ArrowUp' || code === 'ArrowDown' ||
-    code === 'KeyA' || code === 'KeyD' || code === 'KeyW' || code === 'KeyS' ||
+  return code === 'ArrowLeft' || code === 'ArrowRight' ||
+    code === 'KeyA' || code === 'KeyD' ||
     code === 'Space' || code === 'KeyK' || code === 'KeyR' ||
     code === 'Enter' || code === 'NumpadEnter';
 }
@@ -276,7 +328,15 @@ function 是操作键(code) {
 function 按下(event) {
   if (是操作键(event.code)) event.preventDefault();
   尝试解锁音效();
-  if (event.repeat) return;
+  if (event.repeat) {
+    // 切回窗口后若键还按着，浏览器用 repeat 补发时立刻恢复按住状态。
+    if (等待按键恢复) {
+      按住[event.code] = true;
+      同步输入();
+    }
+    return;
+  }
+  等待按键恢复 = false;
   按住[event.code] = true;
   if (event.code === 'Space' || event.code === 'KeyK') 输入.jumpBuffer = CONFIG.jumpBuffer;
   if (event.code === 'KeyR' || event.code === 'Enter' || event.code === 'NumpadEnter') 重开();
@@ -287,6 +347,26 @@ function 松开(event) {
   按住[event.code] = false;
 }
 
+function 调整画布显示() {
+  if (!画布) return;
+  var viewW = CONFIG.viewW;
+  var viewH = CONFIG.viewH;
+  var title = document.querySelector('h1');
+  var hint = document.querySelector('p');
+  var bodyStyle = window.getComputedStyle(document.body);
+  var padX = (parseFloat(bodyStyle.paddingLeft) || 0) + (parseFloat(bodyStyle.paddingRight) || 0);
+  var padY = (parseFloat(bodyStyle.paddingTop) || 0) + (parseFloat(bodyStyle.paddingBottom) || 0);
+  var gap = parseFloat(bodyStyle.rowGap || bodyStyle.gap) || 12;
+  var extraW = padX + 8;
+  var extraH = padY + gap * 2 + (title ? title.offsetHeight : 0) + (hint ? hint.offsetHeight : 0) + 8;
+  var availW = Math.max(viewW, window.innerWidth - extraW);
+  var availH = Math.max(viewH, window.innerHeight - extraH);
+  var mul = Math.floor(Math.min(availW / viewW, availH / viewH));
+  if (mul < 1) mul = 1;
+  画布.style.width = (viewW * mul) + 'px';
+  画布.style.height = (viewH * mul) + 'px';
+}
+
 function 启动() {
   if (typeof document === 'undefined') return;
   画布 = document.getElementById('game');
@@ -295,13 +375,17 @@ function 启动() {
   画布.height = CONFIG.viewH * CONFIG.scale;
   画面 = 画布.getContext('2d');
   画面.imageSmoothingEnabled = false;
+  调整画布显示();
   重开();
   window.addEventListener('keydown', 按下);
   window.addEventListener('keyup', 松开);
-  window.addEventListener('blur', function () {
-    按住 = {};
-    输入.jumpHeld = false;
+  window.addEventListener('blur', 失焦处理);
+  window.addEventListener('focus', 获焦处理);
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) 失焦处理();
+    else 获焦处理();
   });
+  window.addEventListener('resize', 调整画布显示);
   画布.addEventListener('pointerdown', function () {
     画布.focus();
     尝试解锁音效();
@@ -324,7 +408,15 @@ function 启动() {
         camX: 镜头.x,
         camY: 镜头.y,
         enemyAlive: 关卡.enemies[0] ? 关卡.enemies[0].alive : false,
-        enemyX: 关卡.enemies[0] ? 关卡.enemies[0].x : 0
+        enemyX: 关卡.enemies[0] ? 关卡.enemies[0].x : 0,
+        enemyY: 关卡.enemies[0] ? 关卡.enemies[0].y : 0,
+        jumpBuffer: 输入.jumpBuffer,
+        jumpHeld: 输入.jumpHeld,
+        left: 输入.left,
+        right: 输入.right,
+        canvasCssW: 画布.clientWidth,
+        canvasCssH: 画布.clientHeight,
+        particles: 尘土.length
       };
     }
   };

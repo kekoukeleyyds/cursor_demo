@@ -354,10 +354,10 @@ const PixelDraw = (function () {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = COLOR_HI;
-    ctx.font = titleSize + 'px monospace';
+    ctx.font = titleSize + 'px "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif';
     ctx.fillText(status === 'dead' ? '落败' : '到达', centerX, centerY - Math.round(hintSize * 0.8));
     ctx.fillStyle = '#f4f4f4';
-    ctx.font = hintSize + 'px monospace';
+    ctx.font = hintSize + 'px "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif';
     ctx.fillText('按 R 或 Enter 重开', centerX, centerY + Math.round(titleSize * 0.55));
   }
 
