@@ -1,6 +1,18 @@
-// 短促电子音。未创建音频上下文时，各个播放函数直接返回。
+// 短促电子音。未创建音频上下文时，各个播放函数先把这次音效记下来，等解锁后再补播。
 const PixelAudio = (function () {
   let audioCtx = null;
+  // 解锁完成前积压的播放任务，成功后按顺序补播一次。
+  let 待播队列 = [];
+  const 待播上限 = 8;
+
+  function 断开节点(node) {
+    if (!node) return;
+    try {
+      node.disconnect();
+    } catch (err) {
+      // 已经断开时忽略。
+    }
+  }
 
   function tone(freq, when, duration, type, volume, freqTo) {
     const osc = audioCtx.createOscillator();
@@ -14,6 +26,10 @@ const PixelAudio = (function () {
     gain.gain.exponentialRampToValueAtTime(0.001, when + duration);
     osc.connect(gain);
     gain.connect(audioCtx.destination);
+    osc.onended = function () {
+      断开节点(osc);
+      断开节点(gain);
+    };
     osc.start(when);
     osc.stop(when + duration + 0.02);
   }
@@ -36,29 +52,56 @@ const PixelAudio = (function () {
     source.connect(filter);
     filter.connect(gain);
     gain.connect(audioCtx.destination);
+    source.onended = function () {
+      断开节点(source);
+      断开节点(filter);
+      断开节点(gain);
+    };
     source.start();
   }
 
-  function play(fn) {
-    if (!audioCtx) return;
+  function 立刻播放(fn) {
     try {
+      fn();
+    } catch (err) {
+      // 单次播放失败时玩法继续。
+    }
+  }
+
+  function 补播积压() {
+    if (!audioCtx || audioCtx.state !== 'running') return;
+    const jobs = 待播队列;
+    待播队列 = [];
+    for (let i = 0; i < jobs.length; i++) 立刻播放(jobs[i]);
+  }
+
+  function 记下待播(fn) {
+    if (待播队列.length >= 待播上限) 待播队列.shift();
+    待播队列.push(fn);
+  }
+
+  function play(fn) {
+    try {
+      if (!audioCtx) {
+        记下待播(fn);
+        return;
+      }
       if (audioCtx.state === 'suspended') {
+        记下待播(fn);
         const pending = audioCtx.resume();
         if (pending && typeof pending.then === 'function') {
           pending.then(function () {
-            try {
-              fn();
-            } catch (err) {}
+            补播积压();
           }).catch(function () {});
-          return;
         }
+        return;
       }
-      fn();
+      立刻播放(fn);
     } catch (err) {}
   }
 
   return {
-    // 首次用户手势后创建并恢复音频上下文。
+    // 首次用户手势后创建并恢复音频上下文。失败时返回 false，不抛错。
     unlock: function () {
       try {
         const root = typeof window !== 'undefined' ? window : null;
@@ -66,20 +109,30 @@ const PixelAudio = (function () {
         const AudioCtx = root.AudioContext || root.webkitAudioContext;
         if (!AudioCtx) return false;
         if (!audioCtx) audioCtx = new AudioCtx();
-        if (audioCtx.state === 'running') return true;
+        if (audioCtx.state === 'running') {
+          补播积压();
+          return true;
+        }
         if (audioCtx.state === 'suspended') {
           const pending = audioCtx.resume();
           if (pending && typeof pending.then === 'function') {
             return pending.then(function () {
-              return !!(audioCtx && audioCtx.state === 'running');
+              const ok = !!(audioCtx && audioCtx.state === 'running');
+              if (ok) 补播积压();
+              else 待播队列 = [];
+              return ok;
             }, function () {
+              待播队列 = [];
               return false;
             });
           }
         }
-        return audioCtx.state === 'running';
+        const running = audioCtx.state === 'running';
+        if (running) 补播积压();
+        return running;
       } catch (err) {
         audioCtx = null;
+        待播队列 = [];
         return false;
       }
     },
@@ -97,6 +150,15 @@ const PixelAudio = (function () {
         const now = audioCtx.currentTime;
         noise(0.07, 0.04);
         tone(150, now, 0.06, 'square', 0.035, 70);
+      });
+    },
+
+    // 踩踏：比落地更短、音调更高，和受伤下滑音区分开。
+    stomp: function () {
+      play(function () {
+        const now = audioCtx.currentTime;
+        noise(0.05, 0.045);
+        tone(520, now, 0.08, 'square', 0.05, 180);
       });
     },
 

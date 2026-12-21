@@ -16,5 +16,25 @@ var CONFIG = {
   minJumpTime: 0.08,
   coyote: 0.10,
   jumpBuffer: 0.10,
-  fixedDt: 1 / 60
+  fixedDt: 1 / 60,
+  // 卡顿后最多补这么多固定步，防止连续补步把页面拖死。
+  maxCatchUpSteps: 5,
+  // 单帧时间上限，长时间切后台回来也不会一次补太多。
+  maxFrameDt: 0.25,
+  // 镜头：前视距离、移动中死区、静止死区、上下边距。
+  camLookAhead: 16,
+  camDeadzoneMove: 2,
+  camDeadzoneIdle: 28,
+  camMarginTop: 36,
+  camMarginBottom: 48,
+  // 尘土下落加速度。
+  dustGravity: 480,
+  // 踩中敌人后的上弹速度。
+  stompBounce: -150,
+  // 落地动画持续秒数。
+  landAnimTime: 0.05,
+  // 踩踏时脚底可比敌人顶部低这么多像素，仍算从上方落下。
+  stompFootSlack: 8,
+  // 脚底越过地图底边后再留这么多像素才判落坑，避免刚擦边就失败。
+  pitFailMargin: 6
 };

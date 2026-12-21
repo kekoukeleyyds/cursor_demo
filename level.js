@@ -79,20 +79,12 @@ function 更新敌人(enemy, level, dt) {
   var turned = 点实心(level, frontX, midY) || !点实心(level, belowX, belowY);
   if (turned) dir = -dir;
 
-  enemy.x += dir * enemy.speed * dt;
+  // 挤出方向以本步实际移动方向为准。
+  var moveDir = dir;
+  enemy.x += moveDir * enemy.speed * dt;
 
   var hits = 收集实心(level, enemy.x, enemy.y, enemy.w, enemy.h);
-  if (hits.length && dir > 0) {
-    var minTx = hits[0].tx;
-    var i;
-    for (i = 1; i < hits.length; i++) if (hits[i].tx < minTx) minTx = hits[i].tx;
-    enemy.x = minTx * tile - enemy.w;
-  } else if (hits.length) {
-    var maxTx = hits[0].tx;
-    var j;
-    for (j = 1; j < hits.length; j++) if (hits[j].tx > maxTx) maxTx = hits[j].tx;
-    enemy.x = (maxTx + 1) * tile;
-  }
-  if (hits.length && !turned) dir = -dir;
-  enemy.dir = dir;
+  if (hits.length) 按轴挤出(enemy, hits, 'x', moveDir);
+  if (hits.length && !turned) moveDir = -moveDir;
+  enemy.dir = moveDir;
 }
